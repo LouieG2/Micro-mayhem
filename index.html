@@ -1,0 +1,164 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Micro Mayhem</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Bungee&family=Russo+One&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="style.css">
+  <script type="importmap">{ "imports": { "three": "./vendor/three.module.min.js" } }</script>
+</head>
+<body>
+  <canvas id="game"></canvas>
+
+  <div id="ui">
+    <!-- ================= HUD ================= -->
+    <div id="hud" class="hidden">
+      <div class="hud-panel" id="hud-pos">
+        <div class="label">POS</div>
+        <div class="pos"><span id="pos-num">1</span><span id="pos-suf">ST</span><span class="of">/6</span></div>
+      </div>
+      <div class="hud-panel" id="hud-lap">
+        <div class="label">LAP</div>
+        <div class="lap"><span id="lap-num">1</span><span class="of">/<span id="lap-total">3</span></span></div>
+      </div>
+      <div class="hud-panel" id="hud-time">
+        <div class="label">TIME</div>
+        <div id="time">0:00.00</div>
+        <div id="laptimes"></div>
+      </div>
+      <div id="hud-item">
+        <div class="item-slot"><div id="item-icon"></div></div>
+        <div id="item-name">NO ITEM</div>
+        <div class="item-key">SHIFT</div>
+      </div>
+      <ol id="standings"></ol>
+      <canvas id="minimap" width="220" height="220"></canvas>
+      <div id="hud-drift">
+        <div class="label">DRIFT BOOST</div>
+        <div class="drift-bar"><div id="drift-fill"></div><i style="left:27%"></i><i style="left:61%"></i></div>
+      </div>
+      <canvas id="speedo" width="200" height="200"></canvas>
+      <div id="center-msg"></div>
+      <div id="sub-msg"></div>
+      <div id="wrongway" class="hidden">WRONG WAY!</div>
+      <div id="hint">WASD / ARROWS drive &middot; SPACE drift &middot; SHIFT item &middot; ESC pause &middot; C camera &middot; R reset</div>
+    </div>
+
+    <!-- ================= MAIN MENU ================= -->
+    <div id="screen-main" class="screen">
+      <div class="logo">
+        <div class="logo-top">MICRO</div>
+        <div class="logo-bottom">MAYHEM</div>
+        <div class="tagline">TINY CARS &middot; GIANT BREAKFAST &middot; TOTAL CHAOS</div>
+      </div>
+      <div class="menu">
+        <button data-action="play" class="big">START RACE</button>
+        <button data-action="controls">CONTROLS</button>
+        <button data-action="sound" id="btn-sound">SOUND: ON</button>
+      </div>
+      <div class="footer">PRESS ENTER</div>
+    </div>
+
+    <!-- ================= CONTROLS ================= -->
+    <div id="screen-controls" class="screen hidden">
+      <h1>CONTROLS</h1>
+      <div class="panel controls">
+        <div><kbd>W</kbd><kbd>&uarr;</kbd><span>Accelerate</span></div>
+        <div><kbd>S</kbd><kbd>&darr;</kbd><span>Brake / Reverse</span></div>
+        <div><kbd>A</kbd><kbd>&larr;</kbd><span>Steer left</span></div>
+        <div><kbd>D</kbd><kbd>&rarr;</kbd><span>Steer right</span></div>
+        <div><kbd class="wide">SPACE</kbd><span>Handbrake / Drift (hold while steering)</span></div>
+        <div><kbd class="wide">SHIFT</kbd><span>Use power-up</span></div>
+        <div><kbd>ESC</kbd><span>Pause</span></div>
+        <div><kbd>C</kbd><span>Toggle camera (Diorama / Chase)</span></div>
+        <div><kbd>R</kbd><span>Reset car onto the track</span></div>
+        <div><kbd>M</kbd><span>Mute sound</span></div>
+      </div>
+      <p class="tip">DRIFT TIP: hold SPACE while turning at speed. Sparks go <b class="c1">BLUE</b> &rarr; <b class="c2">ORANGE</b> &rarr; <b class="c3">PURPLE</b>. Let go for a boost!</p>
+      <div class="menu row"><button data-action="back">BACK</button></div>
+    </div>
+
+    <!-- ================= CAR SELECT ================= -->
+    <div id="screen-car" class="screen hidden">
+      <h1>CHOOSE YOUR RIDE</h1>
+      <div class="car-select">
+        <button class="arrow" data-action="prevcar">&#9664;</button>
+        <div class="panel car-info">
+          <div id="car-name">THE BUG</div>
+          <div id="car-blurb"></div>
+          <div id="car-stats"></div>
+        </div>
+        <button class="arrow" data-action="nextcar">&#9654;</button>
+      </div>
+      <div id="car-dots"></div>
+      <div class="menu row">
+        <button data-action="back">BACK</button>
+        <button data-action="choosecar" class="big">SELECT</button>
+      </div>
+    </div>
+
+    <!-- ================= TRACK SELECT ================= -->
+    <div id="screen-track" class="screen hidden">
+      <h1>CHOOSE A TRACK</h1>
+      <div class="tracks">
+        <div class="panel track-card selected">
+          <canvas id="track-preview" width="260" height="170"></canvas>
+          <div class="track-name">KITCHEN GRAND PRIX</div>
+          <div class="track-desc">Breakfast is served. Mind the milk.</div>
+        </div>
+        <div class="panel track-card locked">
+          <div class="lock">&#128274;</div>
+          <div class="track-name">BATHTUB BLITZ</div>
+          <div class="track-desc">Coming soon</div>
+        </div>
+        <div class="panel track-card locked">
+          <div class="lock">&#128274;</div>
+          <div class="track-name">GARDEN GAUNTLET</div>
+          <div class="track-desc">Coming soon</div>
+        </div>
+      </div>
+      <div class="laps">LAPS:
+        <button data-action="laps" data-laps="1">1</button>
+        <button data-action="laps" data-laps="3" class="on">3</button>
+        <button data-action="laps" data-laps="5">5</button>
+      </div>
+      <div class="menu row">
+        <button data-action="back">BACK</button>
+        <button data-action="go" class="big">RACE!</button>
+      </div>
+    </div>
+
+    <!-- ================= PAUSE ================= -->
+    <div id="screen-pause" class="screen hidden dim">
+      <h1>PAUSED</h1>
+      <div class="menu">
+        <button data-action="resume" class="big">RESUME</button>
+        <button data-action="restart">RESTART RACE</button>
+        <button data-action="sound" class="btn-sound">SOUND: ON</button>
+        <button data-action="quit">QUIT TO MENU</button>
+      </div>
+    </div>
+
+    <!-- ================= RESULTS ================= -->
+    <div id="screen-results" class="screen hidden dim">
+      <h1 id="result-title">RACE RESULTS</h1>
+      <div id="result-place"></div>
+      <div class="panel">
+        <table id="results-table"></table>
+      </div>
+      <div class="menu row">
+        <button data-action="restart" class="big">RACE AGAIN</button>
+        <button data-action="carselect">CHANGE CAR</button>
+        <button data-action="quit">MAIN MENU</button>
+      </div>
+    </div>
+
+    <div id="loading">LOADING&hellip;</div>
+  </div>
+
+  <script type="module" src="src/main.js"></script>
+</body>
+</html>

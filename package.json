@@ -1,0 +1,10 @@
+{
+  "name": "micro-mayhem",
+  "version": "1.0.0",
+  "description": "A 3D arcade toy-car racer on a giant kitchen table, built with Three.js.",
+  "private": true,
+  "scripts": {
+    "start": "node serve.js 8080"
+  },
+  "license": "MIT"
+}
