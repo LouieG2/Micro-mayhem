@@ -27,6 +27,8 @@ Then open <http://localhost:8080> in a modern desktop browser.
 | R | Put your car back on the track |
 | M | Mute |
 
+On phones and tablets, on-screen buttons appear automatically: ◀ ▶ to steer, GAS, BRAKE, DRIFT (hold it while steering), ITEM and pause. Landscape works best.
+
 **Drifting:** hold SPACE while turning. The sparks change from blue to orange to purple as the drift charges. Let go of SPACE to get a boost; a longer drift gives a bigger boost.
 
 ## What's in it

@@ -36,6 +36,11 @@ class Game {
     this._environment();
 
     this.input = new Input();
+    this.input.setupTouch(document.getElementById('touch'));
+    const enableTouch = () => document.body.classList.add('touch');
+    if ('ontouchstart' in window || (window.matchMedia && matchMedia('(pointer: coarse)').matches) || params.has('touch')) enableTouch();
+    window.addEventListener('touchstart', enableTouch, { passive: true });
+    document.getElementById('hud-item').addEventListener('pointerdown', () => this.input.pressed.add('ShiftLeft'));
     this.audio = new AudioFX();
     this.ui = new UI();
     this.track = new Track();
@@ -139,6 +144,8 @@ class Game {
     const h = window.innerHeight;
     this.renderer.setSize(w, h, false);
     this.camera.cam.aspect = w / h;
+    // portrait screens: widen the view so the track is still readable
+    this.camera.cam.fov = w < h ? Math.min(62, 38 + (h / w - 1) * 30) : 38;
     this.camera.cam.updateProjectionMatrix();
     this.particles.setScale(h * this.renderer.getPixelRatio(), this.camera.cam.fov);
   }

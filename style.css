@@ -29,6 +29,7 @@ html, body {
 /* ---------------------------------------------------------------- screens */
 .screen {
   position: absolute; inset: 0;
+  overflow-y: auto;
   display: flex; flex-direction: column; align-items: center; justify-content: center;
   gap: 18px;
   pointer-events: auto;
@@ -253,3 +254,92 @@ kbd.wide { min-width: 86px; }
   #minimap { width: 130px; height: 130px; }
   #speedo { width: 130px; height: 130px; }
 }
+
+/* ---------------------------------------------------------------- touch */
+html, body { overscroll-behavior: none; -webkit-tap-highlight-color: transparent; }
+body.touch { touch-action: none; }
+#touch { display: none; }
+.touch-only, .rotate-tip { display: none; }
+body.touch .touch-only { display: flex; }
+body.touch .footer, body.touch #hint, body.touch #standings { display: none; }
+body.touch #touch { display: block; position: absolute; inset: 0; pointer-events: none; }
+.tbtn {
+  position: absolute; pointer-events: auto; touch-action: none;
+  min-width: 0; padding: 0;
+  display: flex; align-items: center; justify-content: center;
+  font-family: var(--display); font-size: 17px; letter-spacing: 0;
+  color: #fff; background: rgba(27, 16, 54, 0.55);
+  border: 3px solid rgba(255, 255, 255, 0.85); border-radius: 50%;
+  box-shadow: 0 4px 0 rgba(27, 16, 54, 0.8);
+  transition: none; user-select: none; -webkit-user-select: none;
+}
+.tbtn:hover { transform: none; background: rgba(27, 16, 54, 0.55); color: #fff; }
+.tbtn.on { transform: translateY(3px) scale(0.96); background: rgba(255, 210, 31, 0.85); color: var(--ink); box-shadow: 0 1px 0 rgba(27, 16, 54, 0.8); }
+.tbtn.steer { width: 84px; height: 84px; bottom: calc(18px + env(safe-area-inset-bottom, 0px)); font-size: 30px; }
+.tbtn[data-touch="left"] { left: calc(16px + env(safe-area-inset-left, 0px)); }
+.tbtn[data-touch="right"] { left: calc(112px + env(safe-area-inset-left, 0px)); }
+.tbtn.gas { width: 96px; height: 96px; right: calc(16px + env(safe-area-inset-right, 0px)); bottom: calc(18px + env(safe-area-inset-bottom, 0px)); background: rgba(34, 181, 115, 0.6); }
+.tbtn.brake { width: 66px; height: 66px; right: calc(124px + env(safe-area-inset-right, 0px)); bottom: calc(18px + env(safe-area-inset-bottom, 0px)); font-size: 12px; background: rgba(232, 38, 43, 0.55); }
+.tbtn.drift { width: 76px; height: 76px; right: calc(30px + env(safe-area-inset-right, 0px)); bottom: calc(128px + env(safe-area-inset-bottom, 0px)); font-size: 14px; background: rgba(61, 214, 255, 0.45); }
+.tbtn.item { width: 62px; height: 62px; right: calc(120px + env(safe-area-inset-right, 0px)); bottom: calc(100px + env(safe-area-inset-bottom, 0px)); font-size: 12px; background: rgba(255, 45, 111, 0.55); }
+.tbtn.pause { width: 46px; height: 46px; top: calc(16px + env(safe-area-inset-top, 0px)); left: 50%; transform: translateX(110px); font-size: 15px; border-radius: 12px; }
+.tbtn.pause.on { transform: translateX(110px) scale(0.95); }
+/* make room for the buttons: HUD gauges move up and shrink */
+body.touch #speedo { width: 110px; height: 110px; right: calc(14px + env(safe-area-inset-right, 0px)); bottom: auto; top: 140px; }
+body.touch #minimap { width: 120px; height: 120px; left: calc(14px + env(safe-area-inset-left, 0px)); bottom: auto; top: 128px; }
+body.touch #hud-drift { bottom: calc(22px + env(safe-area-inset-bottom, 0px)); }
+body.touch .drift-bar { width: min(220px, 32vw); }
+body.touch #hud-item .item-slot { width: 70px; height: 70px; }
+body.touch #item-icon svg { width: 50px; height: 50px; }
+body.touch #hud-item { pointer-events: auto; cursor: pointer; }
+@media (orientation: portrait) {
+  body.touch .rotate-tip { display: block; font-size: 14px; text-shadow: 0 2px 0 var(--ink); opacity: 0.9; }
+  body.touch #hud-time { top: 110px; }
+  body.touch .tbtn.pause { transform: none; left: auto; right: calc(100px + env(safe-area-inset-right, 0px)); top: calc(20px + env(safe-area-inset-top, 0px)); }
+  body.touch .tbtn.pause.on { transform: scale(0.95); }
+  body.touch #minimap { top: 190px; }
+  body.touch #speedo { top: 200px; }
+}
+@media (max-height: 460px) {
+  .hud-panel { padding: 3px 10px 4px; }
+  #pos-num { font-size: 40px; }
+  #lap-num { font-size: 30px; }
+  #hud-lap { left: 128px; top: 16px; }
+  #time { font-size: 20px; }
+  body.touch #minimap { top: 96px; width: 96px; height: 96px; }
+  body.touch #speedo { top: 100px; width: 90px; height: 90px; }
+  #center-msg { font-size: 64px; top: 26%; }
+  .logo-top { font-size: 54px; } .logo-bottom { font-size: 60px; }
+  .screen { gap: 10px; justify-content: flex-start; padding-top: 16px; }
+  h1 { font-size: 28px; }
+  button { font-size: 16px; padding: 7px 18px; min-width: 160px; }
+  button.big { font-size: 20px; }
+}
+@media (max-width: 760px) {
+  .track-card.locked { display: none; }
+  #results-table { font-size: 13px; min-width: 0; }
+  #results-table td, #results-table th { padding: 5px 6px; }
+  #results-table th:nth-child(3), #results-table td:nth-child(3) { display: none; }
+  .car-select { gap: 8px; }
+  .arrow { width: 48px; height: 48px; }
+}
+/* short landscape phones: keep the car visible on car select, gauges clear of buttons */
+@media (max-height: 460px) {
+  #screen-car { justify-content: flex-end; padding-bottom: 8px; padding-top: 8px; }
+  #screen-car h1, #car-blurb { display: none; }
+  .car-info { padding: 8px 14px; }
+  #car-name { font-size: 20px; }
+  .stat { margin: 2px 0; }
+  body.touch #speedo { top: 12px; right: calc(104px + env(safe-area-inset-right, 0px)); width: 84px; height: 84px; }
+}
+@media (orientation: portrait) {
+  body.touch #hud-drift { bottom: auto; top: 206px; }
+  body.touch #hud-drift .label { font-size: 9px; }
+  body.touch .tbtn.steer { width: 74px; height: 74px; }
+  body.touch .tbtn[data-touch="left"] { left: calc(12px + env(safe-area-inset-left, 0px)); }
+  body.touch .tbtn[data-touch="right"] { left: calc(94px + env(safe-area-inset-left, 0px)); }
+  body.touch .tbtn.brake { right: calc(112px + env(safe-area-inset-right, 0px)); }
+  body.touch #minimap { top: 240px; }
+  body.touch #speedo { top: 240px; }
+}
+body.touch .item-key { display: none; }
