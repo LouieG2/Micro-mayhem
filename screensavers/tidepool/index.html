@@ -1,0 +1,779 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tidepool</title>
+<meta name="claude:search" content="A full-screen animated screensaver of a rock pool seen from above. Hermit crabs wander the sand, anemones sway and close up, small fish school overhead, and caustic light dances under rippling water. Moving the pointer or clicking makes ripples, and the light follows the time of day, with glowing plankton at night. An ambient aquarium or tide pool screen saver.">
+<style>
+html,body{margin:0;height:100%;background:#0d2c31;overflow:hidden}
+canvas{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:none}
+body.idle{cursor:none}
+#hint{position:fixed;left:50%;bottom:22px;transform:translateX(-50%);max-width:90vw;text-align:center;
+  font:15px/1.4 system-ui,-apple-system,"Segoe UI",sans-serif;color:#eef7f3;background:rgba(5,28,32,.55);
+  padding:9px 16px;border-radius:999px;transition:opacity 1.5s;pointer-events:none}
+#hint.gone{opacity:0}
+</style>
+</head>
+<body>
+<canvas id="view"></canvas>
+<div id="hint">Move or tap to make ripples · double-click for fullscreen</div>
+<script>
+{
+// ---------- utilities ----------
+const mulberry = a => () => { a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; };
+const seed = (Math.random() * 1e9) | 0;
+let R = mulberry(seed);
+const rr = (a, b) => a + R() * (b - a);
+const mr = (a, b) => a + Math.random() * (b - a);
+const pick = arr => arr[(R() * arr.length) | 0];
+const clamp = (x, a, b) => x < a ? a : x > b ? b : x;
+const sstep = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
+const TAU = Math.PI * 2;
+
+const view = document.getElementById('view');
+const hint = document.getElementById('hint');
+const scene = document.createElement('canvas');
+const X = scene.getContext('2d');
+const bg = document.createElement('canvas');
+
+let SW, SH, U, rocks, mask, MW, MH, crabs, fish, anemones, weeds, stars, urchins;
+
+// ---------- rocks ----------
+function makeRock(x, y, r, h) {
+  const harm = [];
+  for (let k = 2; k <= 7; k++) harm.push([rr(0.03, 0.18) / (k * 0.5), rr(0, TAU), k]);
+  return { x, y, r, h, harm, col: pick([[98, 92, 86], [84, 82, 80], [112, 100, 88], [74, 76, 78], [92, 86, 96]]) };
+}
+function rockR(k, a) { let m = 1; for (const [amp, ph, n] of k.harm) m += amp * Math.sin(n * a + ph); return k.r * m; }
+function inRock(k, x, y, pad = 0) {
+  const dx = x - k.x, dy = y - k.y, d = Math.hypot(dx, dy);
+  if (d > k.r * 1.6 + pad) return false;
+  return d < rockR(k, Math.atan2(dy, dx)) + pad;
+}
+function rockPath(c, k, grow = 0, ox = 0, oy = 0) {
+  c.beginPath();
+  for (let i = 0; i <= 80; i++) {
+    const a = i / 80 * TAU, r = rockR(k, a) + grow;
+    const px = k.x + ox + Math.cos(a) * r, py = k.y + oy + Math.sin(a) * r;
+    i ? c.lineTo(px, py) : c.moveTo(px, py);
+  }
+  c.closePath();
+}
+const onSand = (x, y, pad = 0) => x > pad && y > pad && x < SW - pad && y < SH - pad && !rocks.some(k => inRock(k, x, y, pad));
+const blocked = (x, y) => x < 0 || y < 0 || x > SW || y > SH || rocks.some(k => k.h > 0.9 && inRock(k, x, y, U));
+
+function layout() {
+  rocks = [];
+  // emerged rocks crowding the four edges
+  const edge = (len, place) => { for (let t = -rr(2, 8) * U; t < len + 8 * U; t += rr(13, 24) * U) place(t); };
+  edge(SW, t => rocks.push(makeRock(t, -rr(1, 9) * U, rr(11, 21) * U, 1)));
+  edge(SW, t => rocks.push(makeRock(t, SH + rr(1, 9) * U, rr(11, 21) * U, 1)));
+  edge(SH, t => rocks.push(makeRock(-rr(1, 9) * U, t, rr(11, 21) * U, 1)));
+  edge(SH, t => rocks.push(makeRock(SW + rr(1, 9) * U, t, rr(11, 21) * U, 1)));
+  // one big outcrop from a corner
+  rocks.push(makeRock(pick([0.1, 0.9]) * SW, pick([0.08, 0.92]) * SH, rr(22, 28) * U, 1));
+  // submerged boulders and a lone emerged one in the pool
+  const inner = [];
+  for (let tries = 0; inner.length < 5 && tries < 200; tries++) {
+    const r = rr(4, 10) * U, x = rr(0.18, 0.82) * SW, y = rr(0.22, 0.78) * SH;
+    if (inner.some(k => Math.hypot(k.x - x, k.y - y) < k.r + r + 12 * U)) continue;
+    if (rocks.some(k => inRock(k, x, y, r + 4 * U))) continue;
+    inner.push(makeRock(x, y, r, inner.length === 0 ? 1 : 0.5));
+  }
+  rocks.push(...inner);
+}
+
+// a point just inside the pool-facing edge of a rock
+function edgePoint(k, inset) {
+  for (let i = 0; i < 30; i++) {
+    const a = k.h < 1 ? rr(0, TAU) : Math.atan2(SH / 2 - k.y, SW / 2 - k.x) + rr(-1.1, 1.1);
+    const d = rockR(k, a) - inset;
+    const x = k.x + Math.cos(a) * d, y = k.y + Math.sin(a) * d;
+    if (x > 3 * U && y > 3 * U && x < SW - 3 * U && y < SH - 3 * U) return { x, y, a };
+  }
+  return null;
+}
+
+// ---------- static background: sand, pebbles, rocks ----------
+function paintBackground() {
+  bg.width = SW; bg.height = SH;
+  const c = bg.getContext('2d');
+  const img = c.createImageData(SW, SH), d = img.data;
+  const th = R() * Math.PI, cx = Math.cos(th), sy = Math.sin(th), f = 1 / (2.4 * U), p1 = R() * 6, p2 = R() * 6;
+  for (let y = 0; y < SH; y++) {
+    const v = y / U;
+    for (let x = 0; x < SW; x++) {
+      const u = x / U;
+      const warp = Math.sin(u * 0.11 + p1) * 3 + Math.sin(v * 0.13 + p2) * 3 + Math.sin((u + v) * 0.05) * 5;
+      const band = Math.sin((x * cx + y * sy) * f + warp);
+      const ridge = band > 0 ? band * band * band * 0.08 : band * 0.03;
+      const patch = Math.sin(u * 0.04 + p2) * Math.sin(v * 0.05 + p1) * 0.07;
+      const k = 1 + ridge + patch + (R() - 0.5) * 0.13;
+      const i = (y * SW + x) * 4;
+      d[i] = 208 * k; d[i + 1] = 188 * k; d[i + 2] = 146 * k; d[i + 3] = 255;
+    }
+  }
+  c.putImageData(img, 0, 0);
+
+  // pebbles and shell fragments
+  const pebbleCols = ['#a69c8f', '#8a837b', '#c2b39b', '#e0d8c8', '#b0937a', '#77736f', '#d3c6b0', '#e6e0d6'];
+  const nPeb = SW * SH / (U * U) * 0.16;
+  for (let i = 0; i < nPeb; i++) {
+    const x = rr(0, SW), y = rr(0, SH);
+    if (!onSand(x, y)) continue;
+    const r = U * (0.12 + 0.75 * R() ** 4);
+    c.fillStyle = 'rgba(60,45,25,.25)';
+    c.beginPath(); c.ellipse(x + r * 0.25, y + r * 0.35, r * 1.05, r * 0.8, 0, 0, TAU); c.fill();
+    const g = c.createRadialGradient(x - r * 0.35, y - r * 0.35, r * 0.1, x, y, r * 1.2);
+    const col = pick(pebbleCols);
+    g.addColorStop(0, '#ffffff55'); g.addColorStop(0.25, col); g.addColorStop(1, col);
+    c.fillStyle = g;
+    c.beginPath(); c.ellipse(x, y, r, r * rr(0.65, 0.95), rr(0, TAU), 0, TAU); c.fill();
+  }
+  for (let i = 0; i < 30; i++) {
+    const x = rr(0, SW), y = rr(0, SH);
+    if (!onSand(x, y)) continue;
+    c.strokeStyle = pick(['#f4ece0', '#ecd3cf', '#e9e0cc']);
+    c.lineWidth = U * 0.22; c.lineCap = 'round';
+    c.beginPath(); c.arc(x, y, U * rr(0.4, 0.9), rr(0, TAU), rr(1.2, 2.6) + R()); c.stroke();
+  }
+
+  // rock shadows
+  for (const k of rocks) {
+    c.fillStyle = k.h < 1 ? 'rgba(40,30,18,.28)' : 'rgba(40,30,18,.38)';
+    for (let s = 3; s >= 1; s--) { rockPath(c, k, s * 0.5 * U, U * 0.9, U * 1.3); c.globalAlpha = 0.35; c.fill(); }
+    c.globalAlpha = 1;
+  }
+  // rock bodies
+  for (const k of rocks) {
+    const [r0, g0, b0] = k.col;
+    const sub = k.h < 1;
+    const tint = sub ? [0.9, 1.02, 0.95] : [1, 1, 1];
+    const rgb = (m, a = 1) => `rgba(${r0 * m * tint[0] | 0},${g0 * m * tint[1] | 0},${b0 * m * tint[2] | 0},${a})`;
+    const g = c.createRadialGradient(k.x - k.r * 0.35, k.y - k.r * 0.4, k.r * 0.05, k.x, k.y, k.r * 1.45);
+    g.addColorStop(0, rgb(1.45)); g.addColorStop(0.5, rgb(1)); g.addColorStop(1, rgb(0.5));
+    rockPath(c, k); c.fillStyle = g; c.fill();
+    c.save(); rockPath(c, k); c.clip();
+    const area = k.r * k.r * 3 / (U * U);
+    for (let i = 0; i < area * 3; i++) {
+      const a = rr(0, TAU), d = Math.sqrt(R()) * k.r * 1.2;
+      c.fillStyle = R() < 0.5 ? 'rgba(255,255,255,.07)' : 'rgba(0,0,0,.09)';
+      c.beginPath(); c.arc(k.x + Math.cos(a) * d, k.y + Math.sin(a) * d, U * rr(0.1, 0.5), 0, TAU); c.fill();
+    }
+    // cracks
+    c.strokeStyle = 'rgba(30,25,22,.35)'; c.lineWidth = U * 0.15;
+    for (let i = 0; i < 3; i++) {
+      let x = k.x + rr(-0.5, 0.5) * k.r, y = k.y + rr(-0.5, 0.5) * k.r, a = rr(0, TAU);
+      c.beginPath(); c.moveTo(x, y);
+      for (let j = 0; j < 6; j++) { a += rr(-0.6, 0.6); x += Math.cos(a) * U * 1.6; y += Math.sin(a) * U * 1.6; c.lineTo(x, y); }
+      c.stroke();
+    }
+    if (sub) {
+      // pink coralline and green algae crusts
+      for (let i = 0; i < area * 0.6; i++) {
+        const a = rr(0, TAU), d = Math.sqrt(R()) * k.r;
+        c.fillStyle = R() < 0.5 ? 'rgba(214,128,150,.28)' : 'rgba(90,140,80,.25)';
+        c.beginPath(); c.arc(k.x + Math.cos(a) * d, k.y + Math.sin(a) * d, U * rr(0.6, 1.8), 0, TAU); c.fill();
+      }
+    } else {
+      // wet algae band at the waterline
+      rockPath(c, k); c.lineWidth = U * 3; c.strokeStyle = 'rgba(58,92,48,.5)'; c.stroke();
+      rockPath(c, k); c.lineWidth = U * 1.2; c.strokeStyle = 'rgba(30,45,28,.45)'; c.stroke();
+      // barnacles
+      const clusters = (rockR(k, 0) / U / 4) | 0;
+      for (let i = 0; i < clusters * 6; i++) {
+        const a = ((i / 6) | 0) / clusters * TAU + rr(-0.12, 0.12), d = rockR(k, a) - U * (2 + 3 * R() ** 2);
+        const x = k.x + Math.cos(a) * d, y = k.y + Math.sin(a) * d, r = U * rr(0.25, 0.5);
+        c.fillStyle = '#d9d2c2'; c.beginPath(); c.arc(x, y, r, 0, TAU); c.fill();
+        c.fillStyle = '#5a5248'; c.beginPath(); c.arc(x + r * 0.1, y + r * 0.1, r * 0.38, 0, TAU); c.fill();
+      }
+    }
+    c.restore();
+    rockPath(c, k); c.lineWidth = U * 0.25; c.strokeStyle = 'rgba(25,20,18,.5)'; c.stroke();
+  }
+}
+
+// ---------- water mask: R = rock height (sharp), G = nearness to rock (blurred) ----------
+function boxBlur(src, w, h, r) {
+  const tmp = new Float32Array(w * h), out = new Float32Array(w * h), n = 2 * r + 1;
+  for (let y = 0; y < h; y++) {
+    let s = 0;
+    for (let x = -r; x <= r; x++) s += src[y * w + clamp(x, 0, w - 1)];
+    for (let x = 0; x < w; x++) {
+      tmp[y * w + x] = s / n;
+      s += src[y * w + clamp(x + r + 1, 0, w - 1)] - src[y * w + clamp(x - r, 0, w - 1)];
+    }
+  }
+  for (let x = 0; x < w; x++) {
+    let s = 0;
+    for (let y = -r; y <= r; y++) s += tmp[clamp(y, 0, h - 1) * w + x];
+    for (let y = 0; y < h; y++) {
+      out[y * w + x] = s / n;
+      s += tmp[clamp(y + r + 1, 0, h - 1) * w + x] - tmp[clamp(y - r, 0, h - 1) * w + x];
+    }
+  }
+  return out;
+}
+function buildMask() {
+  MW = Math.ceil(SW / 4); MH = Math.ceil(SH / 4);
+  const hgt = new Float32Array(MW * MH), near = new Float32Array(MW * MH);
+  for (let y = 0; y < MH; y++) for (let x = 0; x < MW; x++) {
+    const px = (x + 0.5) * SW / MW, py = (y + 0.5) * SH / MH;
+    let h = 0;
+    for (const k of rocks) if (k.h > h && inRock(k, px, py)) h = k.h;
+    hgt[y * MW + x] = h; near[y * MW + x] = h > 0 ? 1 : 0;
+  }
+  const sharp = boxBlur(hgt, MW, MH, 1);
+  const br = Math.max(2, Math.round(U * 1.4));
+  const soft = boxBlur(boxBlur(near, MW, MH, br), MW, MH, br);
+  mask = new Uint8Array(MW * MH * 4);
+  for (let i = 0; i < MW * MH; i++) {
+    mask[i * 4] = sharp[i] * 255; mask[i * 4 + 1] = soft[i] * 255; mask[i * 4 + 3] = 255;
+  }
+}
+
+// ---------- creatures ----------
+const shells = [
+  { a: '#f1e6d2', b: '#a58b69', l: 'rgba(95,65,40,.5)' },
+  { a: '#cfa57b', b: '#6b4630', l: 'rgba(50,30,20,.5)' },
+  { a: '#ecd5dc', b: '#97697a', l: 'rgba(90,50,60,.45)' },
+  { a: '#dcd8c6', b: '#5d6862', l: 'rgba(40,50,45,.55)', spots: 1 },
+];
+const anemoneCols = [['#b02f47', '#f59ab0'], ['#2c8656', '#a5e6b8'], ['#c4592a', '#f9b680'], ['#77378a', '#dfa6f4'], ['#3d7f8f', '#b7eef5']];
+
+function spawn() {
+  crabs = []; fish = []; anemones = []; weeds = []; stars = []; urchins = [];
+  const sandPoint = pad => { for (let i = 0; i < 200; i++) { const x = rr(0, SW), y = rr(0, SH); if (onSand(x, y, pad)) return { x, y }; } return { x: SW / 2, y: SH / 2 }; };
+  const nCrab = clamp(Math.round(SW * SH / (U * U) / 3500), 3, 6);
+  for (let i = 0; i < nCrab; i++) {
+    const p = sandPoint(4 * U), size = U * rr(2.2, 3);
+    crabs.push({ ...p, a: rr(0, TAU), tx: p.x, ty: p.y, state: 'idle', t: rr(0, 3), ext: 1, phase: 0, size, shell: pick(shells), speed: U * rr(2.2, 3.6) });
+  }
+  const schools = SW > SH * 1.3 ? 2 : 1;
+  for (let s = 0; s < schools; s++) {
+    const c = sandPoint(10 * U), n = (rr(9, 15)) | 0;
+    for (let i = 0; i < n; i++) {
+      const a = rr(0, TAU);
+      fish.push({ x: c.x + rr(-5, 5) * U, y: c.y + rr(-5, 5) * U, vx: Math.cos(a) * U * 3, vy: Math.sin(a) * U * 3, size: U * rr(2.6, 3.6), phase: rr(0, TAU), school: s, scared: 0 });
+    }
+  }
+  const sub = rocks.filter(k => k.h < 1), big = rocks.filter(k => k.h >= 1);
+  for (let i = 0; i < 9; i++) {
+    const k = R() < 0.35 && sub.length ? pick(sub) : pick(big);
+    const p = edgePoint(k, U * rr(0.5, 2.5));
+    if (!p || anemones.some(a => Math.hypot(a.x - p.x, a.y - p.y) < 6 * U)) continue;
+    anemones.push({ x: p.x, y: p.y, r: U * rr(2, 3.4), n: (rr(18, 28)) | 0, col: pick(anemoneCols), ph: rr(0, TAU), ext: 1 });
+  }
+  for (let i = 0; i < 7; i++) {
+    const k = pick(big), p = edgePoint(k, U * 1.5);
+    if (!p) continue;
+    const blades = [];
+    for (let j = 0, n = (rr(4, 8)) | 0; j < n; j++) blades.push({ len: U * rr(6, 12), w: U * rr(0.7, 1.2), off: rr(-0.7, 0.7), ph: rr(0, TAU) });
+    weeds.push({ ...p, blades, col: pick(['rgba(70,120,45,.8)', 'rgba(110,130,40,.75)', 'rgba(60,100,70,.8)', 'rgba(150,70,60,.7)']) });
+  }
+  for (let i = 0; i < 3; i++) {
+    const p = R() < 0.5 && sub.length ? (edgePoint(pick(sub), U * 3) || sandPoint(4 * U)) : sandPoint(4 * U);
+    stars.push({ ...p, r: U * rr(3.4, 4.8), a: rr(0, TAU), col: pick(['#e0662f', '#b44a7a', '#d9902e', '#8f3fa0']) });
+  }
+  for (let i = 0; i < 4; i++) {
+    const k = pick(R() < 0.5 && sub.length ? sub : big), p = edgePoint(k, U * rr(1, 3));
+    if (p) urchins.push({ ...p, r: U * rr(1, 1.6), ph: rr(0, TAU), spines: Array.from({ length: 44 }, () => rr(0.9, 1.5)) });
+  }
+}
+
+// ---------- ripples ----------
+const MAXR = 16, ripU = new Float32Array(MAXR * 4), ripples = [];
+let ripIdx = 0, time = 0;
+const RSPEED = 0.11; // fraction of height per second, matches the shader
+function addRipple(x, y, s) {
+  const i = ripIdx++ % MAXR;
+  ripples[i] = { x, y, t0: time, s };
+  ripU.set([x / SH, y / SH, time, s], i * 4);
+}
+// how strongly a passing ripple front disturbs this point right now
+function disturbance(x, y, near) {
+  let m = 0;
+  for (const r of ripples) {
+    if (!r) continue;
+    const age = time - r.t0;
+    if (age < 0 || age > 3) continue;
+    const d = Math.hypot(x - r.x, y - r.y);
+    if (Math.abs(d - age * RSPEED * SH) > near) continue;
+    m = Math.max(m, r.s * Math.exp(-age * 0.55) / (1 + d / SH * 12));
+  }
+  return m;
+}
+
+// ---------- simulation ----------
+function pickTarget(c) {
+  for (let i = 0; i < 25; i++) {
+    const a = rr(0, TAU), d = U * rr(8, 30);
+    const x = c.x + Math.cos(a) * d, y = c.y + Math.sin(a) * d;
+    if (onSand(x, y, c.size * 1.6) && onSand((x + c.x) / 2, (y + c.y) / 2, c.size * 1.4)) { c.tx = x; c.ty = y; return true; }
+  }
+  return false;
+}
+function updateCrab(c, dt) {
+  if (c.state !== 'hide' && disturbance(c.x, c.y, 4 * U) > 0.34) { c.state = 'hide'; c.t = mr(2.5, 5); }
+  if (c.state === 'hide') {
+    c.ext = Math.max(0, c.ext - dt * 5);
+    if ((c.t -= dt) <= 0) { c.state = 'idle'; c.t = mr(0.5, 1.5); }
+    return;
+  }
+  c.ext = Math.min(1, c.ext + dt * 0.8);
+  if (c.state === 'idle') {
+    if ((c.t -= dt) <= 0 && c.ext > 0.95) c.state = pickTarget(c) ? 'walk' : 'idle', c.t = 1;
+    return;
+  }
+  const dx = c.tx - c.x, dy = c.ty - c.y, d = Math.hypot(dx, dy);
+  if (d < c.size) { c.state = 'idle'; c.t = Math.random() < 0.25 ? mr(6, 12) : mr(1, 4); return; }
+  let da = Math.atan2(dy, dx) - c.a;
+  da = Math.atan2(Math.sin(da), Math.cos(da));
+  c.a += clamp(da, -2 * dt, 2 * dt);
+  const sp = c.speed * (Math.abs(da) > 0.8 ? 0.3 : 1) * (0.75 + 0.25 * Math.sin(c.phase * 0.5));
+  const nx = c.x + Math.cos(c.a) * sp * dt, ny = c.y + Math.sin(c.a) * sp * dt;
+  if (onSand(nx, ny, c.size * 1.2)) { c.x = nx; c.y = ny; c.phase += dt * sp / c.size * 3.2; }
+  else if (!pickTarget(c)) c.state = 'idle';
+}
+function updateFish(dt) {
+  for (const f of fish) {
+    let ax = 0, ay = 0, cx = 0, cy = 0, vx = 0, vy = 0, n = 0;
+    for (const o of fish) {
+      if (o === f || o.school !== f.school) continue;
+      const dx = o.x - f.x, dy = o.y - f.y, d = Math.hypot(dx, dy);
+      if (d > 8 * U) continue;
+      n++; cx += o.x; cy += o.y; vx += o.vx; vy += o.vy;
+      if (d < 2.4 * U && d > 0) { ax -= dx / d * (2.4 * U - d) * 3; ay -= dy / d * (2.4 * U - d) * 3; }
+    }
+    if (n) { ax += (cx / n - f.x) * 0.5 + (vx / n - f.vx) * 0.9; ay += (cy / n - f.y) * 0.5 + (vy / n - f.vy) * 0.9; }
+    // wander
+    f.phase2 = (f.phase2 || 0) + dt * mr(-1, 1);
+    ax += Math.cos(f.phase2 + f.school * 2) * U * 2; ay += Math.sin(f.phase2 + f.school * 2) * U * 2;
+    // walls and emerged rocks
+    const sp = Math.hypot(f.vx, f.vy) || 1, hx = f.vx / sp, hy = f.vy / sp;
+    const look = 6 * U;
+    if (blocked(f.x + hx * look, f.y + hy * look)) {
+      const l = blocked(f.x + (hx * 0.7 - hy * 0.7) * look, f.y + (hy * 0.7 + hx * 0.7) * look);
+      const r = blocked(f.x + (hx * 0.7 + hy * 0.7) * look, f.y + (hy * 0.7 - hx * 0.7) * look);
+      const side = l && !r ? -1 : 1;
+      ax += -hy * side * U * 40 - hx * U * 10; ay += hx * side * U * 40 - hy * U * 10;
+    }
+    // flee ripples
+    for (const r of ripples) {
+      if (!r || time - r.t0 > 1.2) continue;
+      const dx = f.x - r.x, dy = f.y - r.y, d = Math.hypot(dx, dy) || 1;
+      if (d < 16 * U * r.s + 4 * U) { ax += dx / d * U * 60; ay += dy / d * U * 60; f.scared = 1; }
+    }
+    f.scared = Math.max(0, f.scared - dt * 0.6);
+    f.vx += ax * dt; f.vy += ay * dt;
+    const s = Math.hypot(f.vx, f.vy), max = U * (4.5 + f.scared * 12), min = U * 1.5;
+    const k = s > max ? max / s : s < min ? min / s : 1;
+    f.vx *= k; f.vy *= k;
+    f.x += f.vx * dt; f.y += f.vy * dt;
+    if (blocked(f.x, f.y)) { f.x -= f.vx * dt * 2; f.y -= f.vy * dt * 2; f.vx *= -0.5; f.vy *= -0.5; }
+    f.phase += dt * (5 + Math.hypot(f.vx, f.vy) / U * 1.4);
+  }
+}
+function updateAnemones(dt) {
+  for (const a of anemones) {
+    const shut = disturbance(a.x, a.y, 5 * U) > 0.2 || fish.some(f => Math.hypot(f.x - a.x, f.y - a.y) < a.r * 0.8);
+    a.ext = shut ? Math.max(0.15, a.ext - dt * 3) : Math.min(1, a.ext + dt * 0.18);
+  }
+}
+
+// ---------- drawing ----------
+function drawWeeds() {
+  X.lineCap = 'round';
+  for (const w of weeds) for (const b of w.blades) {
+    let x = w.x, y = w.y, a = w.a + b.off;
+    const seg = b.len / 8;
+    X.strokeStyle = w.col;
+    for (let i = 0; i < 8; i++) {
+      a += Math.sin(time * 0.7 + b.ph + i * 0.45) * 0.09 * (i / 8 + 0.3);
+      const nx = x + Math.cos(a) * seg, ny = y + Math.sin(a) * seg;
+      X.lineWidth = b.w * (1.1 - i / 9);
+      X.beginPath(); X.moveTo(x, y); X.lineTo(nx, ny); X.stroke();
+      x = nx; y = ny;
+    }
+  }
+}
+function drawUrchins() {
+  for (const u of urchins) {
+    X.strokeStyle = '#2a1830'; X.lineWidth = U * 0.1; X.lineCap = 'round';
+    X.beginPath();
+    u.spines.forEach((l, i) => {
+      const a = i / u.spines.length * TAU + Math.sin(time * 0.6 + i) * 0.03;
+      const len = u.r * l * (1 + 0.05 * Math.sin(time * 1.3 + u.ph + i * 1.7));
+      X.moveTo(u.x + Math.cos(a) * u.r * 0.5, u.y + Math.sin(a) * u.r * 0.5);
+      X.lineTo(u.x + Math.cos(a) * len * 1.6, u.y + Math.sin(a) * len * 1.6);
+    });
+    X.stroke();
+    const g = X.createRadialGradient(u.x - u.r * 0.3, u.y - u.r * 0.3, 0, u.x, u.y, u.r);
+    g.addColorStop(0, '#7a4f86'); g.addColorStop(1, '#2b1733');
+    X.fillStyle = g; X.beginPath(); X.arc(u.x, u.y, u.r, 0, TAU); X.fill();
+  }
+}
+function drawStars(dt) {
+  for (const s of stars) {
+    s.a += dt * 0.004;
+    X.save(); X.translate(s.x, s.y); X.rotate(s.a);
+    const pts = [];
+    for (let i = 0; i < 10; i++) {
+      const a = i / 10 * TAU, r = i % 2 ? s.r * 0.38 : s.r * (1 + 0.04 * Math.sin(time * 0.2 + i));
+      pts.push([Math.cos(a) * r, Math.sin(a) * r]);
+    }
+    X.fillStyle = 'rgba(40,25,15,.3)';
+    X.beginPath(); pts.forEach(([x, y], i) => i ? X.lineTo(x + U * 0.4, y + U * 0.5) : X.moveTo(x + U * 0.4, y + U * 0.5)); X.fill();
+    X.beginPath();
+    X.moveTo(pts[0][0], pts[0][1]);
+    for (let i = 1; i <= 10; i++) {
+      const [x, y] = pts[i % 10], [px, py] = pts[i - 1];
+      X.quadraticCurveTo((px + x) / 2 * 1.08, (py + y) / 2 * 1.08, x, y);
+    }
+    X.fillStyle = s.col; X.fill();
+    X.lineWidth = U * 0.15; X.strokeStyle = 'rgba(60,20,10,.4)'; X.stroke();
+    X.fillStyle = 'rgba(255,235,210,.55)';
+    for (let i = 0; i < 5; i++) {
+      const a = i / 5 * TAU;
+      for (let j = 1; j <= 4; j++) { const d = s.r * j * 0.2; X.beginPath(); X.arc(Math.cos(a) * d, Math.sin(a) * d, U * 0.16, 0, TAU); X.fill(); }
+    }
+    X.restore();
+  }
+}
+function drawAnemones() {
+  X.lineCap = 'round';
+  for (const a of anemones) {
+    const [dark, light] = a.col, e = a.ext;
+    X.fillStyle = dark;
+    X.beginPath(); X.arc(a.x, a.y, a.r * (0.5 + 0.12 * (1 - e)), 0, TAU); X.fill();
+    if (e > 0.18) {
+      for (let i = 0; i < a.n; i++) {
+        const ang = i / a.n * TAU + a.ph;
+        const sway = Math.sin(time * 0.9 + i * 0.6 + a.ph) * 0.35 + 0.25 * Math.sin(time * 0.37 + a.ph);
+        const len = a.r * (0.9 + 0.25 * Math.sin(i * 1.7)) * e;
+        const bx = a.x + Math.cos(ang) * a.r * 0.42, by = a.y + Math.sin(ang) * a.r * 0.42;
+        const ma = ang + sway * 0.3, ta = ang + sway * 0.7;
+        const mx = bx + Math.cos(ma) * len * 0.55, my = by + Math.sin(ma) * len * 0.55;
+        const tx = bx + Math.cos(ta) * len, ty = by + Math.sin(ta) * len;
+        X.strokeStyle = dark; X.lineWidth = a.r * 0.17;
+        X.beginPath(); X.moveTo(bx, by); X.quadraticCurveTo(mx, my, tx, ty); X.stroke();
+        X.fillStyle = light;
+        X.beginPath(); X.arc(tx, ty, a.r * 0.095, 0, TAU); X.fill();
+      }
+    }
+    const g = X.createRadialGradient(a.x - a.r * 0.1, a.y - a.r * 0.1, 0, a.x, a.y, a.r * 0.45);
+    g.addColorStop(0, light); g.addColorStop(0.55, dark); g.addColorStop(1, dark);
+    X.fillStyle = g; X.beginPath(); X.arc(a.x, a.y, a.r * (0.32 + 0.2 * (1 - e)), 0, TAU); X.fill();
+  }
+}
+function drawCrab(c) {
+  const s = c.size, e = c.ext;
+  X.fillStyle = 'rgba(40,28,14,.28)';
+  X.beginPath(); X.ellipse(c.x + 0.3 * s, c.y + 0.45 * s, s * 1.25, s * 1.05, c.a, 0, TAU); X.fill();
+  X.save(); X.translate(c.x, c.y); X.rotate(c.a);
+  if (e > 0.02) {
+    X.lineCap = 'round';
+    const walking = c.state === 'walk';
+    for (const side of [-1, 1]) for (let i = 0; i < 3; i++) {
+      const sw = walking ? Math.sin(c.phase + i * 2.1 + (side > 0 ? Math.PI : 0)) * 0.3 : 0;
+      const a0 = side * (0.55 + i * 0.42) + sw, a1 = a0 + side * 0.55;
+      const bx = 0.4 * s, by = side * 0.25 * s;
+      const kx = bx + Math.cos(a0) * 0.75 * s * e, ky = by + Math.sin(a0) * 0.75 * s * e;
+      const fx = kx + Math.cos(a1) * 0.65 * s * e, fy = ky + Math.sin(a1) * 0.65 * s * e;
+      X.strokeStyle = '#c0512b'; X.lineWidth = 0.17 * s;
+      X.beginPath(); X.moveTo(bx, by); X.lineTo(kx, ky); X.stroke();
+      X.strokeStyle = '#d9773f'; X.lineWidth = 0.12 * s;
+      X.beginPath(); X.moveTo(kx, ky); X.lineTo(fx, fy); X.stroke();
+    }
+    // eye stalks
+    X.strokeStyle = '#d9773f'; X.lineWidth = 0.07 * s;
+    for (const side of [-1, 1]) {
+      const ex = 0.75 * s + 0.55 * s * e, ey = side * (0.12 + 0.12 * e) * s;
+      X.beginPath(); X.moveTo(0.6 * s, side * 0.08 * s); X.lineTo(ex, ey); X.stroke();
+      X.fillStyle = '#1a1410'; X.beginPath(); X.arc(ex, ey, 0.08 * s, 0, TAU); X.fill();
+    }
+    // head
+    X.fillStyle = '#cf6235';
+    X.beginPath(); X.ellipse(0.25 * s + 0.4 * s * e, 0, 0.36 * s, 0.3 * s, 0, 0, TAU); X.fill();
+    // claws: one big, one small
+    const claw = (x, y, rx, ry, rot) => {
+      X.fillStyle = '#e07a44'; X.beginPath(); X.ellipse(x, y, rx, ry, rot, 0, TAU); X.fill();
+      X.strokeStyle = '#7a2e18'; X.lineWidth = 0.05 * s;
+      X.beginPath(); X.moveTo(x, y); X.lineTo(x + Math.cos(rot) * rx, y + Math.sin(rot) * rx); X.stroke();
+    };
+    claw(0.5 * s + 0.6 * s * e, 0.3 * s, 0.34 * s, 0.24 * s, 0.25 + (walking ? Math.sin(c.phase) * 0.1 : 0));
+    claw(0.5 * s + 0.5 * s * e, -0.27 * s, 0.22 * s, 0.15 * s, -0.3);
+  }
+  // shell, lit from the top left of the screen
+  const lx = Math.cos(-c.a) * -0.5 - Math.sin(-c.a) * -0.6, ly = Math.sin(-c.a) * -0.5 + Math.cos(-c.a) * -0.6;
+  const sx = -0.35 * s;
+  const g = X.createRadialGradient(sx + lx * s * 0.5, ly * s * 0.5, s * 0.05, sx, 0, s * 1.1);
+  g.addColorStop(0, c.shell.a); g.addColorStop(1, c.shell.b);
+  X.fillStyle = g; X.beginPath(); X.ellipse(sx, 0, s * 1.02, s * 0.92, 0, 0, TAU); X.fill();
+  X.save(); X.beginPath(); X.ellipse(sx, 0, s * 1.02, s * 0.92, 0, 0, TAU); X.clip();
+  X.strokeStyle = c.shell.l; X.lineWidth = 0.09 * s;
+  X.beginPath();
+  for (let t = 0; t <= 11; t += 0.15) {
+    const r = s * 0.06 * Math.exp(0.26 * t), px = -0.75 * s + Math.cos(t) * r, py = -0.05 * s + Math.sin(t) * r;
+    t ? X.lineTo(px, py) : X.moveTo(px, py);
+  }
+  X.stroke();
+  if (c.shell.spots) {
+    X.fillStyle = 'rgba(60,40,30,.45)';
+    for (let i = 0; i < 9; i++) { X.beginPath(); X.arc(sx + Math.cos(i * 2.4) * s * 0.6 * ((i % 3 + 1) / 3), Math.sin(i * 2.4) * s * 0.55 * ((i % 3 + 1) / 3), 0.08 * s, 0, TAU); X.fill(); }
+  }
+  X.restore();
+  // shell opening
+  X.fillStyle = 'rgba(40,25,18,.6)';
+  X.beginPath(); X.ellipse(0.45 * s, 0, 0.18 * s, 0.42 * s, 0, 0, TAU); X.fill();
+  X.restore();
+}
+function fishPath(f, sc, ox, oy) {
+  const a = Math.atan2(f.vy, f.vx), L = f.size * sc, wag = Math.sin(f.phase) * 0.4;
+  X.save(); X.translate(f.x + ox, f.y + oy); X.rotate(a);
+  X.beginPath();
+  const bend = wag * 0.08 * L;
+  X.moveTo(0.5 * L, 0);
+  X.bezierCurveTo(0.42 * L, 0.2 * L, 0.05 * L, 0.24 * L, -0.28 * L, 0.06 * L + bend);
+  X.lineTo(-0.52 * L, 0.2 * L + bend * 2.2);
+  X.lineTo(-0.46 * L, bend * 2);
+  X.lineTo(-0.52 * L, -0.2 * L + bend * 2.2);
+  X.lineTo(-0.28 * L, -0.06 * L + bend);
+  X.bezierCurveTo(0.05 * L, -0.24 * L, 0.42 * L, -0.2 * L, 0.5 * L, 0);
+  X.closePath();
+}
+function drawFish() {
+  X.fillStyle = 'rgba(35,28,15,.24)';
+  for (const f of fish) { fishPath(f, 1.08, U * 1.6, U * 2.3); X.fill(); X.restore(); }
+  for (const f of fish) {
+    fishPath(f, 1, 0, 0);
+    X.fillStyle = 'rgba(132,128,104,.85)'; X.fill();
+    X.strokeStyle = 'rgba(235,240,225,.35)'; X.lineWidth = f.size * 0.035; X.stroke();
+    const L = f.size;
+    X.strokeStyle = 'rgba(70,80,70,.55)'; X.lineWidth = L * 0.06;
+    X.beginPath(); X.moveTo(0.2 * L, 0); X.lineTo(-0.3 * L, 0); X.stroke();
+    X.fillStyle = '#151a18';
+    X.beginPath(); X.arc(0.32 * L, 0.1 * L, L * 0.045, 0, TAU); X.fill();
+    X.beginPath(); X.arc(0.32 * L, -0.1 * L, L * 0.045, 0, TAU); X.fill();
+    X.restore();
+  }
+}
+function drawScene(dt) {
+  X.drawImage(bg, 0, 0);
+  drawWeeds(); drawUrchins(); drawStars(dt); drawAnemones();
+  for (const c of crabs) drawCrab(c);
+  drawFish();
+}
+
+// ---------- WebGL water ----------
+const VS = `attribute vec2 p;void main(){gl_Position=vec4(p,0.,1.);}`;
+const FS = `precision highp float;
+uniform sampler2D uScene,uMask;
+uniform vec2 uRes;uniform float uTime,uAspect,uDay;
+uniform vec3 uLight;
+uniform vec4 uRip[16];
+vec2 wave(vec2 p){
+  float t=uTime;
+  float h=.0035*sin(p.x*7.+t*.55+1.7*sin(p.y*4.+t*.21))
+        +.0028*sin(p.y*9.-t*.7+1.3*sin(p.x*5.-t*.33))
+        +.0012*sin((p.x-p.y)*21.+t*1.3)
+        +.0008*sin((p.x*.7+p.y)*33.-t*1.9);
+  float e=0.;
+  for(int i=0;i<16;i++){
+    vec4 r=uRip[i];
+    float age=t-r.z;
+    if(r.w<=0.||age<0.||age>7.)continue;
+    float d=length(p-r.xy);
+    float x=d-age*${RSPEED};
+    float sig=.012+age*.014;
+    if(abs(x)>sig*3.5)continue;
+    float a=r.w*.0045*exp(-age*.55)/(1.+d*12.);
+    float w=a*exp(-x*x/(sig*sig))*cos(x*240.);
+    h+=w;e+=abs(w);
+  }
+  return vec2(h,e);
+}
+vec2 hash2(vec2 p){p=vec2(dot(p,vec2(127.1,311.7)),dot(p,vec2(269.5,183.3)));return fract(sin(p)*43758.5453);}
+float cells(vec2 p,float t){
+  vec2 ip=floor(p),fp=fract(p);
+  float f1=8.,f2=8.;
+  for(int y=-1;y<=1;y++)for(int x=-1;x<=1;x++){
+    vec2 o=vec2(float(x),float(y));
+    vec2 pt=o+.5+.42*sin(t+6.2831*hash2(ip+o));
+    float d=length(pt-fp);
+    if(d<f1){f2=f1;f1=d;}else if(d<f2)f2=d;
+  }
+  return f2-f1;
+}
+float caustic(vec2 p,float t){
+  p+=.3*vec2(sin(p.y*1.3+t*.7),cos(p.x*1.1-t*.6));
+  return pow(1.-smoothstep(0.,.16,cells(p,t)),2.5);
+}
+void main(){
+  vec2 uv=vec2(gl_FragCoord.x/uRes.x,1.-gl_FragCoord.y/uRes.y);
+  vec2 p=vec2(uv.x*uAspect,uv.y);
+  vec4 m=texture2D(uMask,uv);
+  float water=1.-smoothstep(.7,.88,m.r);
+  float depth=clamp(1.-m.g*1.2,0.,1.)*water;
+  const float E=.0012;
+  vec2 w0=wave(p);
+  vec2 g=vec2(wave(p+vec2(E,0.)).x-w0.x,wave(p+vec2(0.,E)).x-w0.x)/E;
+  vec2 off=g*(.008+.012*depth)*water;
+  off.x/=uAspect;
+  vec3 col=texture2D(uScene,uv+off).rgb;
+  // water colour deepens away from the rocks
+  vec3 deep=vec3(.62,.82,.9);
+  col=mix(col,col*deep*1.15,water*(.15+.4*depth));
+  // caustics
+  float a=caustic(p*4.6+g*1.4,uTime*.5),b=caustic(p*7.3-g*1.1+5.3,uTime*.37);
+  float patchy=.55+.45*sin(p.x*2.3+uTime*.11)*sin(p.y*2.9-uTime*.09);
+  float cau=(a*.5+b*.3+a*b*.7)*patchy;
+  col*=.9+water*cau*(.38+.3*depth)*(.2+.8*uDay);
+  col*=uLight;
+  // sun glints
+  vec3 n=normalize(vec3(-g*.9,1.));
+  vec3 H=normalize(normalize(vec3(-.2,-.28,1.))+vec3(0.,0.,1.));
+  float spec=pow(max(dot(n,H),0.),700.);
+  col+=water*spec*uLight*(.25+.55*uDay);
+  // wet line where water meets emerged rock
+  float shore=smoothstep(.5,.72,m.r)*(1.-smoothstep(.72,.88,m.r));
+  col+=shore*.07*uLight*(.6+.4*sin(uTime*1.4+p.x*40.+p.y*30.));
+  // bioluminescent plankton lit by ripples at night
+  float night=1.-uDay;
+  float sp=fract(sin(dot(floor(p*260.)+floor(uTime*6.),vec2(12.9898,78.233)))*43758.5453);
+  col+=night*water*smoothstep(.0003,.0025,w0.y)*(.25+1.1*step(.86,sp))*vec3(.25,.85,1.);
+  vec2 q=uv-.5;
+  col*=1.-dot(q,q)*.6;
+  gl_FragColor=vec4(col,1.);
+}`;
+
+const gl = view.getContext('webgl', { antialias: false, alpha: false, preserveDrawingBuffer: false });
+let prog, loc, texScene, texMask;
+function setupGL() {
+  const sh = (type, src) => {
+    const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s);
+    if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s));
+    return s;
+  };
+  prog = gl.createProgram();
+  gl.attachShader(prog, sh(gl.VERTEX_SHADER, VS)); gl.attachShader(prog, sh(gl.FRAGMENT_SHADER, FS));
+  gl.linkProgram(prog);
+  if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(prog));
+  gl.useProgram(prog);
+  const buf = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
+  const pl = gl.getAttribLocation(prog, 'p');
+  gl.enableVertexAttribArray(pl); gl.vertexAttribPointer(pl, 2, gl.FLOAT, false, 0, 0);
+  loc = {};
+  for (const n of ['uScene', 'uMask', 'uRes', 'uTime', 'uAspect', 'uDay', 'uLight', 'uRip']) loc[n] = gl.getUniformLocation(prog, n);
+  const tex = unit => {
+    const t = gl.createTexture(); gl.activeTexture(gl.TEXTURE0 + unit); gl.bindTexture(gl.TEXTURE_2D, t);
+    for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, k, v);
+    return t;
+  };
+  texScene = tex(0); texMask = tex(1);
+  gl.uniform1i(loc.uScene, 0); gl.uniform1i(loc.uMask, 1);
+}
+let useGL = !!gl;
+if (useGL) try { setupGL(); } catch (err) { console.warn('Tidepool: WebGL unavailable, using plain canvas', err); useGL = false; }
+if (!useGL) { view.replaceWith(scene); scene.id = 'view'; }
+
+// ---------- light from the time of day ----------
+const presets = { dawn: 6.8, day: 13, dusk: 19, night: 23 };
+function hourNow() {
+  const h = presets[location.hash.slice(1)];
+  if (h !== undefined) return h;
+  const d = new Date();
+  return d.getHours() + d.getMinutes() / 60;
+}
+function lightAt(h) {
+  const day = sstep(5, 7.5, h) * (1 - sstep(18, 20.5, h));
+  const warm = Math.max(Math.exp(-((h - 6.9) ** 2) / 1.1), Math.exp(-((h - 19) ** 2) / 1.1));
+  const nightC = [0.2, 0.28, 0.48], dayC = [1, 0.99, 0.95], warmC = [1.08, 0.8, 0.6];
+  const col = nightC.map((n, i) => { const c = n + (dayC[i] - n) * day; return c + (warmC[i] - c) * warm * 0.55; });
+  return { col, day };
+}
+
+// ---------- sizing ----------
+function build() {
+  const w = innerWidth, h = innerHeight, dpr = devicePixelRatio || 1;
+  const sc = Math.min(1400 / Math.max(w, h), dpr);
+  SW = Math.round(w * sc); SH = Math.round(h * sc);
+  U = Math.min(SW, SH) / 100;
+  scene.width = SW; scene.height = SH;
+  R = mulberry(seed);
+  layout(); paintBackground(); buildMask(); spawn();
+  ripples.length = 0; ripU.fill(0);
+  if (useGL) {
+    const gs = Math.min(dpr, 1.5, 2560 / Math.max(w, h));
+    view.width = Math.round(w * gs); view.height = Math.round(h * gs);
+    gl.viewport(0, 0, view.width, view.height);
+    gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, texMask);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, MW, MH, 0, gl.RGBA, gl.UNSIGNED_BYTE, mask);
+  }
+}
+
+// ---------- weather and input ----------
+let nextDrop = 2, shower = 0, nextShower = mr(90, 240), nextRise = mr(5, 12);
+function weather(dt) {
+  if ((nextShower -= dt) <= 0) { shower = mr(6, 12); nextShower = mr(120, 300); }
+  if (shower > 0) shower -= dt;
+  if ((nextDrop -= dt) <= 0) {
+    addRipple(mr(0, SW), mr(0, SH), mr(0.5, 1.1));
+    nextDrop = shower > 0 ? mr(0.12, 0.45) : mr(1.8, 5.5);
+  }
+  if ((nextRise -= dt) <= 0 && fish.length) {
+    const f = fish[(Math.random() * fish.length) | 0];
+    addRipple(f.x + f.vx * 0.1, f.y + f.vy * 0.1, 0.3);
+    nextRise = mr(6, 15);
+  }
+}
+let lastPX = -1e9, lastPY = -1e9, lastPT = 0, idleT = 0;
+const toScene = e => [e.clientX / innerWidth * SW, e.clientY / innerHeight * SH];
+addEventListener('pointermove', e => {
+  idleT = 0; document.body.classList.remove('idle');
+  const [x, y] = toScene(e);
+  if (Math.hypot(x - lastPX, y - lastPY) > 3 * U && time - lastPT > 0.09) { addRipple(x, y, 0.4); lastPX = x; lastPY = y; lastPT = time; }
+});
+addEventListener('pointerdown', e => { const [x, y] = toScene(e); addRipple(x, y, 1.1); });
+const fullscreen = () => {
+  if (document.fullscreenElement) document.exitFullscreen?.();
+  else document.documentElement.requestFullscreen?.().catch(() => {});
+};
+addEventListener('dblclick', fullscreen);
+addEventListener('keydown', e => { if (e.key === 'f' || e.key === 'F') fullscreen(); });
+let rt;
+addEventListener('resize', () => { clearTimeout(rt); rt = setTimeout(build, 200); });
+setTimeout(() => hint.classList.add('gone'), 5000);
+
+// ---------- loop ----------
+build();
+let last = performance.now();
+function frame(now) {
+  const dt = Math.min(0.05, (now - last) / 1000); last = now;
+  time += dt;
+  if (time > 3000) { time = 0; ripples.length = 0; ripU.fill(0); }
+  if ((idleT += dt) > 2.5) document.body.classList.add('idle');
+  weather(dt);
+  for (const c of crabs) updateCrab(c, dt);
+  updateFish(dt); updateAnemones(dt);
+  drawScene(dt);
+  if (useGL) {
+    const L = lightAt(hourNow());
+    gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, texScene);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, scene);
+    gl.uniform2f(loc.uRes, view.width, view.height);
+    gl.uniform1f(loc.uTime, time); gl.uniform1f(loc.uAspect, SW / SH);
+    gl.uniform1f(loc.uDay, L.day); gl.uniform3fv(loc.uLight, L.col);
+    gl.uniform4fv(loc.uRip, ripU);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+  }
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+}
+</script>
+</body>
+</html>

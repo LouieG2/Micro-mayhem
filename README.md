@@ -78,3 +78,17 @@ Physics runs at a fixed 120 Hz. Rendering runs separately and interpolates betwe
 - `&ts=3`: runs the game at 3× speed
 - `&car=4`: picks the car by index
 - `&laps=1`: sets the number of laps
+
+## Screensavers
+
+### Tidepool
+
+`screensavers/tidepool/index.html` is a full-screen rock pool seen from above. Hermit crabs wander the sand and duck into their shells when a ripple reaches them. Anemones close up, schools of small fish scatter, and caustic light moves under the water. It is one self-contained file with no dependencies: WebGL draws the water, and Canvas 2D draws everything under it.
+
+- Run `npm start`, then open <http://localhost:8080/screensavers/tidepool/>.
+- Move the pointer or tap to make ripples. Double-click or press F for fullscreen.
+- Rain falls now and then, and every few minutes a short shower comes through.
+- The light follows your clock: warm at dawn and dusk, and dark at night, when ripples light up glowing plankton. To preview a time of day, add `#dawn`, `#day`, `#dusk` or `#night` to the URL.
+- Each load generates a new pool.
+
+To use it as a real screensaver, point a web-page screensaver host at the URL. On macOS that's WebViewScreenSaver; on Windows, Lively Wallpaper.
