@@ -78,3 +78,27 @@ Physics runs at a fixed 120 Hz. Rendering runs separately and interpolates betwe
 - `&ts=3`: runs the game at 3× speed
 - `&car=4`: picks the car by index
 - `&laps=1`: sets the number of laps
+
+## Screensavers
+
+### Tidepool
+
+`screensavers/tidepool/index.html` is a full-screen rock pool seen from above. Hermit crabs wander the sand and duck into their shells when a ripple reaches them. Anemones close up, schools of small fish scatter, and caustic light moves under the water. It is one self-contained file with no dependencies: WebGL draws the water, and Canvas 2D draws everything under it.
+
+- Run `npm start`, then open <http://localhost:8080/screensavers/tidepool/>.
+- Move the pointer or tap to make ripples. Double-click or press F for fullscreen.
+- Rain falls now and then, and every few minutes a short shower comes through.
+- The light follows your clock: warm at dawn and dusk, and dark at night, when ripples light up glowing plankton. To preview a time of day, add `#dawn`, `#day`, `#dusk` or `#night` to the URL.
+- Each load generates a new pool.
+
+### Terrarium
+
+`screensavers/terrarium/index.html` is a sealed glass jar on a table by a window. Like Tidepool, it's one file with no dependencies, drawn with Canvas 2D.
+
+- Run `npm start`, then open <http://localhost:8080/screensavers/terrarium/>.
+- **Plants grow from L-systems.** There are five kinds: ferns that unroll from fiddleheads, a branching bush, flowering stems, coin-leaf plants and grass tufts. Each plant grows over a few minutes, blooms, lives a while, withers and drops its leaves, and a new seedling takes its place. Mushrooms come up when it's damp.
+- **Condensation:** the glass fogs over and drops form on it. The drops merge and run down, clearing streaks through the fog. It's dampest in the early morning.
+- **Light** follows your clock and the season, taken from your calendar (northern hemisphere). The angle of the sun shaft, the colour of the light and the view outside all change: snow in winter, blossom in spring, green leaves in summer and falling leaves in autumn. At night the mushrooms glow.
+- To preview a season or time of day, add any of `winter`, `spring`, `summer`, `autumn` and `dawn`, `day`, `dusk`, `night` to the URL, joined with hyphens, such as `#autumn-dusk`. Add `fast` (for example `#spring-day-fast`) to make the plants grow 12 times faster.
+
+To use either one as a real screensaver, point a web-page screensaver host at the URL. On macOS that's WebViewScreenSaver; on Windows, Lively Wallpaper.
